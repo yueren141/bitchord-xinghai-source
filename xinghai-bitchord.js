@@ -963,6 +963,22 @@ module.exports.searchTracks = async function (query, limit, context) {
 };
 
 /**
+ * [REBITCHORD-PATCH] 把已确认支持 HTTPS 的音乐 CDN 直链从 http 升级为 https。
+ * 白名单：网易云（126.net）、酷狗（kugou.com/kglink.cn）、酷我（kuwo.cn）、
+ * QQ（qq.com）。其余域名的 http 链接原样返回。
+ */
+function xhUpgradeToHttps(u) {
+  try {
+    var m = /^http:\/\/([^\/?#]+)/i.exec(u);
+    if (!m) return u;
+    var host = m[1].toLowerCase();
+    var ok = /(^|\.)126\.net$|(^|\.)music\.126\.net$|(^|\.)kugou\.com$|(^|\.)kglink\.cn$|(^|\.)kuwo\.cn$|(^|\.)qq\.com$/.test(host);
+    if (ok) return 'https://' + u.slice(7);
+  } catch (e) { /* 原样返回 */ }
+  return u;
+}
+
+/**
  * BitChord: 取播放直链。
  * 走星海原始脚本注册的 LX request 事件管道（与洛雪内行为一致）。
  */
@@ -996,6 +1012,11 @@ module.exports.getTrackStreamUrl = async function (trackId, quality, context) {
   if (typeof url !== 'string' || !/^https?:\/\//i.test(url)) {
     throw new Error('星海源未返回有效播放链接');
   }
+  // [REBITCHORD-PATCH] Android prod 构建禁明文 HTTP（usesCleartextTraffic=false），
+  // 而星海后端返回的网易云直链是 http:// —— ExoPlayer 会直接拒绝加载，表现就是
+  // 卡 0:00 不出声。这些 CDN 域名均支持 HTTPS（同一签名 URL 实测 200），升级协议
+  // 即可。只升级已知支持 HTTPS 的域名，避免误伤不支持 https 的冷门源。
+  url = xhUpgradeToHttps(url);
   // strict 模式：要求无损却拿到了 mp3 —— 拒绝，让 BitChord 去试别的源
   if (strict && String(tier).toUpperCase() === 'LOSSLESS' && /\.mp3(\?|$)/i.test(url)) {
     throw new Error('strict 模式：上游无可用无损');
