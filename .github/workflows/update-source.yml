@@ -1,0 +1,82 @@
+name: Update Upstream Source
+
+# [XINGHAI-PATCH] 每周检查星海音乐源官方更新页（zrcdy.dpdns.org/lx/vers.php，
+# GitHub 上的开源仓库更新滞后，不能作为检测源）。
+# 有新版本时：下载 → 套垫片/胶水 → 冒烟测试 → 提交推送（BitChord 端停用/启用
+# 星海源即会重拉 index.json）。构建或冒烟测试失败则开 issue 提醒手动处理。
+
+on:
+  schedule:
+    - cron: "0 21 * * 0" # 每周一 05:00 北京时间
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  issues: write
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+
+    steps:
+    - name: Checkout Repository
+      uses: actions/checkout@v4
+      with:
+        token: ${{ secrets.SYNC_TOKEN }}
+        fetch-depth: 0
+
+    - name: Set up Node
+      uses: actions/setup-node@v4
+      with:
+        node-version: 22
+
+    - name: Detect latest upstream version
+      id: detect
+      run: |
+        HTML=$(curl -sf https://zrcdy.dpdns.org/lx/vers.php)
+        LATEST=$(printf '%s' "$HTML" | grep -oE '正式版本 - v[0-9]+\.[0-9]+\.[0-9]+' | head -1 | grep -oE '[0-9]+\.[0-9]+\.[0-9]+')
+        if [ -z "$LATEST" ]; then
+          LATEST=$(printf '%s' "$HTML" | grep -oE 'xinghai-music-sourcev?[0-9]+\.[0-9]+\.[0-9]+' | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | sort -uV | tail -1)
+        fi
+        if [ -z "$LATEST" ]; then echo "failed to parse vers.php"; exit 1; fi
+        echo "latest=$LATEST" >> "$GITHUB_OUTPUT"
+        echo "latest upstream version: $LATEST"
+
+    - name: Build module (only if upstream changed)
+      id: build
+      run: |
+        set +e
+        node tools/build.js --version "${{ steps.detect.outputs.latest }}"
+        RC=$?
+        set -e
+        echo "rc=$RC" >> "$GITHUB_OUTPUT"
+        [ "$RC" -eq 0 ] || [ "$RC" -eq 2 ]
+
+    - name: Smoke test
+      id: smoke
+      if: steps.build.outputs.rc == '0'
+      run: node tools/smoke-test.js
+
+    - name: Commit and push
+      if: steps.build.outputs.rc == '0' && steps.smoke.outcome == 'success'
+      run: |
+        git config user.name "rebitchord-source-bot"
+        git config user.email "actions@noreply.github.com"
+        git add -A
+        git commit -m "Auto-update: upstream v${{ steps.detect.outputs.latest }}"
+        git push origin main
+        echo "推送完成，BitChord 端停用/启用星海源即可重拉"
+
+    - name: Open issue on failure
+      if: failure()
+      env:
+        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      run: |
+        TITLE="星海源自动更新失败，需要手动处理"
+        if gh issue list --state open --search "$TITLE in:title" | grep -q "$TITLE"; then
+          echo "failure issue already open, skipping"
+          exit 0
+        fi
+        gh issue create \
+          --title "$TITLE" \
+          --body "自动更新流程失败：检测到上游 v${{ steps.detect.outputs.latest }}，但构建或冒烟测试未通过（本次运行：${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}）。常见原因：上游脚本改用新的 lx.* API（垫片 tools/shim-head.js 需补接口）、启动调用结构变化（tools/build.js 的补丁正则需调整）、或上游后端接口临时不可用。手动处理：本地跑 \`node tools/build.js --version <上游版本>\` 和 \`node tools/smoke-test.js\` 复现后修复。"

@@ -70,3 +70,19 @@ BitChord 音源页 ──粘贴 index.json URL──▶ SourceRegistry.identify(
 仅供学习交流，请支持正版。原始音源作者：万去了了 / 科学大魔王；
 转换部分遵循 BitChord（GPLv3）与 LX Music Mobile（Apache-2.0）的许可证要求
 随项目分发。
+
+## 上游更新跟进（全自动）
+
+仓库内置 `.github/workflows/update-source.yml`：每周一早上自动检查星海官方
+更新页 [zrcdy.dpdns.org/lx/vers.php](https://zrcdy.dpdns.org/lx/vers.php)
+（GitHub 上的开源仓库更新滞后，不作为检测源）。发现新版本后自动完成
+下载 → 打补丁 → 冒烟测试 → 提交发布；构建或测试失败会自动开 issue。
+
+`tools/` 是完整的转换管线，本地可复现：
+
+```bash
+node tools/build.js --version 3.2.24   # 转换新版本并递增 index.json
+node tools/smoke-test.js               # 模拟 BitChord 宿主做搜索/取流冒烟测试
+```
+
+新版本发布后，BitChord 端在插件列表里**停用再启用星海源**即会重拉新版。
