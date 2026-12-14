@@ -849,6 +849,34 @@ function xhArtistFromNetease(song) {
   } catch (e) { return ''; }
 }
 
+/**
+ * [REBITCHORD-PATCH] 批量补封面：网易云搜索结果不带 picUrl，
+ * 用公开的 song/detail 批量接口（一次请求最多 ~50 首）补齐 albumCover。
+ * 返回 {songId: picUrl}；失败返回空 map，绝不影响搜索主链路。
+ */
+async function xhFetchCovers(songIds) {
+  var map = {};
+  try {
+    if (!songIds.length) return map;
+    var c = songIds.slice(0, 50).map(function (id) { return '{"id":' + id + '}'; }).join(',');
+    var url = 'https://music.163.com/api/v3/song/detail?c=[' + c + ']';
+    var resp = await fetch(url, {
+      method: 'GET',
+      headers: { 'User-Agent': XH_UA, 'Referer': 'https://music.163.com' },
+    });
+    if (resp.status !== 200) return map;
+    var data = JSON.parse(await resp.text());
+    var songs = (data && data.songs) || [];
+    for (var i = 0; i < songs.length; i++) {
+      var pic = songs[i] && songs[i].al && songs[i].al.picUrl;
+      if (pic) map[String(songs[i].id)] = pic;
+    }
+  } catch (e) {
+    console.log('[XingHai-BitChord] cover fetch skipped: ' + e.message);
+  }
+  return map;
+}
+
 /** 网易云公开搜索（主链路，已实测可用） */
 async function xhSearchNetease(query, limit) {
   var url = XH_NETEASE_SEARCH_URL
@@ -863,9 +891,11 @@ async function xhSearchNetease(query, limit) {
   var data = JSON.parse(text);
   var songs = (data && data.result && data.result.songs) || [];
   var tracks = [];
+  var songIds = [];
   for (var i = 0; i < songs.length && tracks.length < limit; i++) {
     var s = songs[i];
     if (!s || !s.id) continue;
+    songIds.push(s.id);
     var singer = xhArtistFromNetease(s);
     var albumName = (s.album && s.album.name) || '';
     var durationSec = Math.round((s.duration || 0) / 1000);
@@ -882,12 +912,21 @@ async function xhSearchNetease(query, limit) {
       artist: singer,
       album: albumName,
       albumId: s.album ? String(s.album.id || '') : null,
-      albumCover: null,
+      albumCover: null, // [REBITCHORD-PATCH] 批量补齐，见下方 xhFetchCovers
       duration: durationSec,
       audioQuality: 'FLAC',
       format: 'flac',
       availableQualities: ['LOW', 'HIGH', 'LOSSLESS'],
     });
+  }
+  // [REBITCHORD-PATCH] 一次批量请求补齐封面
+  var coverMap = await xhFetchCovers(songIds);
+  for (var k = 0; k < tracks.length; k++) {
+    try {
+      var meta = xhDecodeTrack(tracks[k].id);
+      var sid = meta && meta.id;
+      if (sid && coverMap[sid]) tracks[k].albumCover = coverMap[sid];
+    } catch (e2) { /* 单条失败跳过 */ }
   }
   return tracks;
 }
