@@ -4,13 +4,18 @@
       "id": "xinghai-lx-bridge",
       "name": "星海音乐源 (LX Bridge)",
       "author": "万去了了 / 科学大魔王 (LX 原版) · BitChord 转换",
-      "version": "v3.2.23.2",
-      "code": 3,
+      "version": "v3.2.23.3",
+      "code": 4,
       "type": "MODULE",
-      "description": "由洛雪自定义音源「星海音乐源 v3.2.23」转换的 BitChord 模块。搜索走网易云公开接口（GD 聚合作备用），取流走星海后端（网易云 128k / 320k / FLAC）。v3.2.23.1：流直链 http→https 修复播放；v3.2.23.2：搜索结果补网易云专辑封面。仅供学习交流，请支持正版。",
-      "tags": ["LOSSLESS", "FLAC", "NETEASE", "CHINESE"],
+      "description": "由洛雪自定义音源「星海音乐源 v3.2.23」自动转换的 BitChord 模块。搜索走网易云公开接口，取流走星海后端（网易云 128k/320k/FLAC），直链自动升级 https 并补专辑封面。仅供学习交流，请支持正版。",
+      "tags": [
+        "LOSSLESS",
+        "FLAC",
+        "NETEASE",
+        "CHINESE"
+      ],
       "download": "xinghai-bitchord.js",
-      "lastUpdated": "2026-12-14"
+      "lastUpdated": "2026-12-16"
     }
   ]
 }

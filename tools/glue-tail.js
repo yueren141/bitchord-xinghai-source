@@ -69,6 +69,95 @@ async function xhFetchCovers(songIds) {
   return map;
 }
 
+/** [REBITCHORD-PATCH] 带 UA/Referer 的 GET JSON 公共辅助 */
+async function xhFetchJson(url) {
+  var resp = await fetch(url, {
+    method: 'GET',
+    headers: { 'User-Agent': XH_UA, 'Referer': 'https://music.163.com' },
+  });
+  if (resp.status !== 200) throw new Error('netease HTTP ' + resp.status);
+  return JSON.parse(await resp.text());
+}
+
+/**
+ * [REBITCHORD-PATCH] 网易云歌曲对象 → BitChord track（电台路线复用，含封面补齐）。
+ * seenSeedId 是要排除的种子歌曲 id；返回前按 limit 截断。
+ */
+async function xhMapRadioSongs(songs, seedId, limit) {
+  var seen = {};
+  if (seedId) seen[String(seedId)] = true;
+  var tracks = [];
+  var songIds = [];
+  for (var i = 0; i < songs.length && tracks.length < limit; i++) {
+    var s = songs[i];
+    if (!s || !s.id || seen[String(s.id)] || s.noCopyrightRcmd) continue;
+    seen[String(s.id)] = true;
+    songIds.push(s.id);
+    var singer = xhArtistFromNetease(s);
+    var albumName = (s.album && s.album.name) || '';
+    var durationSec = Math.round((s.duration || 0) / 1000);
+    tracks.push({
+      id: xhEncodeTrack({
+        p: 'wy',
+        id: String(s.id),
+        name: s.name || '',
+        singer: singer,
+        album: albumName,
+        interval: durationSec,
+      }),
+      title: s.name || '',
+      artist: singer,
+      album: albumName,
+      albumId: s.album ? String(s.album.id || '') : null,
+      albumCover: null,
+      duration: durationSec,
+      audioQuality: 'FLAC',
+      format: 'flac',
+      availableQualities: ['LOW', 'HIGH', 'LOSSLESS'],
+    });
+  }
+  var coverMap = await xhFetchCovers(songIds);
+  for (var k = 0; k < tracks.length; k++) {
+    try {
+      var meta = xhDecodeTrack(tracks[k].id);
+      var sid = meta && meta.id;
+      if (sid && coverMap[sid]) tracks[k].albumCover = coverMap[sid];
+    } catch (e2) { /* 单条失败跳过 */ }
+  }
+  return tracks;
+}
+
+/**
+ * [REBITCHORD-PATCH] 风格电台：用「歌名」搜网易云歌单（type=1000），
+ * 从风格歌单里拉曲目组电台。歌单是人工按风格整理的合集，候选天然
+ * 多歌手、风格贴近种子歌曲 —— 取代「按歌手名组电台」的清一色问题。
+ * 链路：歌名搜歌单 → 取前几个曲目量达标的歌单各拉一页（该接口固定
+ * 每页 10 首）→ 合并去重、排除种子与下架曲目 → 补封面。
+ * 任一环节失败都只让候选变少；最终空列表由宿主回退歌手搜索兜底。
+ */
+async function xhRadioTracks(songId, title, limit) {
+  var kw = String(title || '').trim();
+  if (!kw) {
+    var d0 = await xhFetchJson('https://music.163.com/api/v3/song/detail?c=[{"id":' + songId + '}]');
+    kw = ((d0 && d0.songs && d0.songs[0] && d0.songs[0].name) || '').trim();
+  }
+  if (!kw) return [];
+  var d1 = await xhFetchJson(XH_NETEASE_SEARCH_URL
+    + '?s=' + encodeURIComponent(kw) + '&type=1000&limit=8&offset=0');
+  var playlists = (d1 && d1.result && d1.result.playlists) || [];
+  var songs = [];
+  for (var i = 0; i < playlists.length && songs.length < limit * 2; i++) {
+    var p = playlists[i];
+    if (!p || !p.id || (p.trackCount || 0) < 10) continue;
+    try {
+      var pd = await xhFetchJson('https://music.163.com/api/playlist/detail?id=' + p.id);
+      songs = songs.concat((pd && pd.result && pd.result.tracks) || []);
+    } catch (e) { /* 单个歌单失败跳过 */ }
+  }
+  if (!songs.length) return [];
+  return await xhMapRadioSongs(songs, songId, limit);
+}
+
 /** 网易云公开搜索（主链路，已实测可用） */
 async function xhSearchNetease(query, limit) {
   var url = XH_NETEASE_SEARCH_URL
@@ -172,6 +261,20 @@ module.exports.searchTracks = async function (query, limit, context) {
   var q = String(query || '').trim();
   var n = Math.max(1, Math.min(Number(limit) || 20, 50));
   if (!q) return { tracks: [], total: 0 };
+
+  // [REBITCHORD-PATCH] 电台约定：宿主传 "radio:<网易云歌曲id>||<歌名>"
+  // 时不做文本搜索，改为用歌名搜风格歌单组电台。歌名缺失时由电台
+  // 链路自行查歌曲详情。该路线没有 GD 备用（歌单搜索仅网易云有）；
+  // 空列表由宿主回退到歌手搜索兜底。
+  if (q.indexOf('radio:') === 0) {
+    var rest = q.substring('radio:'.length);
+    var sep = rest.indexOf('||');
+    var radioSongId = (sep >= 0 ? rest.substring(0, sep) : rest).trim();
+    var radioTitle = sep >= 0 ? rest.substring(sep + 2).trim() : '';
+    if (!/^\d+$/.test(radioSongId)) return { tracks: [], total: 0 };
+    var radioTracks = await xhRadioTracks(radioSongId, radioTitle, n);
+    return { tracks: radioTracks, total: radioTracks.length };
+  }
 
   var tracks = [];
   var lastError = '';
